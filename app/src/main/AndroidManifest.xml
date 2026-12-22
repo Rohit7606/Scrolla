@@ -9,26 +9,29 @@
          View.performHapticFeedback(), which is gated on the system's
          touch-feedback setting - see ui/components/Haptics.kt. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- P2.15: turns the battery-unrestricted step into a single system dialog
+         instead of a multi-level navigation the user has to find. Play-restricted,
+         which does not apply here — Scrolla is sideloaded by decision (P0.5a). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <!--
-        Needed to turn the package ids the accessibility service records into app
-        names on the Insights breakdown. Since Android 11 package visibility is
-        filtered by default, so getApplicationInfo() throws for every third-party
-        app and the list degrades to raw package ids.
-
-        This is a Play-restricted permission. That is settled rather than
-        pending: PREMIUM_CHECKLIST P0.5a records the decision (2026-08-26) that
-        Scrolla stays a sideloaded APK and is not going on the Play Store, so
-        this permission is fine and stays. The reason is not convenience — Play
-        restricts AccessibilityService to accessibility purposes, and scroll
-        distance is not one, and no other API provides it. If that decision is
-        ever revisited, swap this for a <queries> element and accept a shorter
-        app list.
+        Declared explicitly, though Firebase's manifest already merges it in.
+        Scrolla now makes its own HTTP call (the update check), so relying on
+        a transitive dependency to grant the permission would mean removing or
+        upgrading a library could silently switch update checking off, with no
+        build error and nothing to see on a device.
     -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -63,6 +66,26 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!--
+                Invite links: scrolla://join/GUW4YE (BUILD_PLAN, invite flow).
+
+                BROWSABLE is the category that makes a link in a browser or a
+                chat app reach an app at all; without it this filter matches
+                nothing a user could ever tap.
+
+                A custom scheme rather than an https App Link because App Links
+                need a domain with assetlinks.json served from it and this
+                project has none. The cost is that scrolla:// does nothing on a
+                phone without Scrolla, so this is never the link you send to
+                someone you are inviting. The landing page is, and it branches.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="scrolla" android:host="join" />
+            </intent-filter>
         </activity>
         <!--
             Serves the CSV export as a content:// URI so the share sheet
@@ -87,6 +110,63 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
+        </receiver>
+
+        <!-- P2.12: fired only by our own AlarmManager, so it is not exported. -->
+        <receiver
+            android:name=".device.TrackingHealthReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!--
+            Home-screen widget (BUILD_PLAN 3.1, SPRINT_LOG S2.6).
+
+            exported="true" is required: the system's AppWidgetService is what
+            delivers APPWIDGET_UPDATE, and it is a different process. The custom
+            ACTION_REFRESH is only ever sent as an explicit intent naming this
+            component, so nothing else can usefully invoke it.
+        -->
+        <receiver
+            android:name=".widget.TodayWidgetProvider"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_info" />
+        </receiver>
+
+        <!-- What the refresh alarm wakes. Not a provider: a PendingIntent names
+             one component, and the tick has to reach all three sizes. -->
+        <receiver
+            android:name=".widget.WidgetRefreshReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".widget.MediumWidgetProvider"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_medium_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.LargeWidgetProvider"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_large_info" />
         </receiver>
 
     </application>

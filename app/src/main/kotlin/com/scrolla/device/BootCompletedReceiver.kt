@@ -27,6 +27,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
 
+        val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val enabled = isScrollAccessibilityServiceEnabled(context)
@@ -45,10 +46,17 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     )
                 )
                 db.serviceHealthDao().updateAccessibilityEnabled(enabled)
+
+                // P2.12: re-arm the background health watch after a reboot, which
+                // clears scheduled alarms. Without this the watch only exists once
+                // the app has been opened post-boot.
+                TrackingHealthWatcher.schedule(context.applicationContext)
             } catch (e: Exception) {
                 // Fail loud, never crash. Leave state untouched so a later real
                 // check (MainActivity.onCreate) can correct it.
                 Log.e(TAG, "BOOT_COMPLETED: failed to persist accessibility status", e)
+            } finally {
+                pending.finish()
             }
         }
     }

@@ -48,13 +48,16 @@ class ProfileViewModel(
             _uiState.value = _uiState.value.copy(isLoading = true)
 
             val user = authRepository.currentUser
-            val bestDay = scrollRepository.getPersonalBestDay()
+            // Same rules as the group record — see PersonalBest. This screen
+            // showed 22 m from a two-hour day before that was true.
+            val bestDay = PersonalBest.of(scrollRepository)
 
             // 14 days, split into this week and the one before, so the profile can
             // say "down from" without a second query.
             val fortnight = scrollRepository.getRecentDailyTotals(14)
-            val thisWeek = fortnight.take(7)
-            val lastWeek = fortnight.drop(7)
+            val today = java.time.LocalDate.now()
+            val thisWeek = WeeklyWindow.rowsWithin(fortnight, today)
+            val lastWeek = WeeklyWindow.rowsWithin(fortnight, today.minusDays(7))
 
             // A failed group read must not render as "no groups" — see errorMessage.
             // The Room-backed figures above stay valid either way, so only the group
@@ -87,7 +90,7 @@ class ProfileViewModel(
                 } else {
                     null
                 },
-                isRecordHolder = record != null && bestDay != null && bestDay.totalKm <= record.recordKm,
+                isRecordHolder = user != null && record?.recordUid == user.uid,
                 errorMessage = groupsError
             )
         }

@@ -27,7 +27,20 @@ data class LeaderboardUiState(
     val errorMessage: String? = null,
     /** True only for a user-initiated pull, so the spinner is the gesture's and
      *  not the tab-open read's. */
-    val isRefreshing: Boolean = false
+    val isRefreshing: Boolean = false,
+    /**
+     * True when these rows came off the disk rather than the wire
+     * (BUILD_PLAN 2.7a). The board is still worth showing — it is the last
+     * true thing we knew — but "1 of 1 synced today" is a claim about right
+     * now, and from cache it can be hours old.
+     */
+    val isFromCache: Boolean = false,
+    /**
+     * Who cut their scrolling most this week, or null when there is no honest
+     * answer (BUILD_PLAN 3.3). See [mostImprovedOf] for the five ways there
+     * isn't one.
+     */
+    val mostImproved: MostImproved? = null
 )
 
 /**
@@ -68,7 +81,7 @@ class LeaderboardViewModel(
     fun refreshIfStale() {
         val age = System.currentTimeMillis() - lastLoadedAt
         if (age < ScrollaConstants.LEADERBOARD_CACHE_STALE_MS && _uiState.value.entries.isNotEmpty()) {
-            Log.d(TAG, "Leaderboard cache still fresh (${age}ms) — skipping read")
+            Log.d(TAG, "Leaderboard cache still fresh")
             return
         }
         refresh()
@@ -169,7 +182,7 @@ class LeaderboardViewModel(
             }
 
             val today = LocalDate.now().toString()
-            val totals = groupRepository.getGroupLeaderboard(active.groupId, today).getOrElse { error ->
+            val board = groupRepository.getGroupLeaderboard(active.groupId, today).getOrElse { error ->
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isRefreshing = false,
@@ -186,7 +199,20 @@ class LeaderboardViewModel(
                 isLoading = false,
                 groups = groups,
                 activeGroup = active,
-                entries = totals.map {
+                isFromCache = board.isFromCache,
+                // Computed from documents already in hand — the week totals ride
+                // along in each member's daily total, so this is free.
+                mostImproved = mostImprovedOf(
+                    board.totals.map {
+                        ImprovementCandidate(
+                            displayName = if (it.userId == userId) "You" else it.displayName,
+                            isSelf = it.userId == userId,
+                            last7Km = it.last7Km,
+                            prev7Km = it.prev7Km
+                        )
+                    }
+                ),
+                entries = board.totals.map {
                     LeaderboardEntry(
                         displayName = if (it.userId == userId) "You" else it.displayName,
                         distanceKm = it.totalKm,

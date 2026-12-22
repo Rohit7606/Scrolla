@@ -1,5 +1,6 @@
 package com.scrolla.ui.screens
 import kotlinx.parcelize.Parcelize
+import kotlin.math.roundToInt
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
 import android.provider.Settings
@@ -32,8 +33,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.ui.draw.clip
+import com.scrolla.ui.components.bounceClick
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -58,7 +71,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.scrolla.model.DistanceFormatter
+import com.scrolla.update.UpdateCheck
+import com.scrolla.ui.ScrollaGraph
 import com.scrolla.ui.ScrollaMessages
+import androidx.compose.runtime.rememberCoroutineScope
+import com.scrolla.share.RecapCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import com.scrolla.ui.components.RefreshOnResume
 import com.scrolla.ui.components.rememberTapHaptic
 import com.scrolla.ui.theme.ScrollaType
@@ -74,6 +95,7 @@ sealed class ScreenRoute : Parcelable {
     @Parcelize object CreateGroup : ScreenRoute()
     @Parcelize object WeeklyRecap : ScreenRoute()
     @Parcelize object AppBreakdown : ScreenRoute()
+    @Parcelize object Privacy : ScreenRoute()
 }
 
 /**
@@ -101,10 +123,31 @@ fun MainShell(
     modifier: Modifier = Modifier,
     /** Signing out clears the Firebase session; without this the shell stayed on
      *  screen showing a logged-in UI backed by a dead session. */
-    onSignedOut: () -> Unit = {}
+    onSignedOut: () -> Unit = {},
+    /** A group code from an invite link, or null. See [GroupDeepLink]. */
+    inviteCode: String? = null,
+    /** Called once the invite has been opened, so the same link cannot reopen
+     *  the join screen every time the activity is recreated — a rotation would
+     *  otherwise throw the user back into a join they had already finished. */
+    onInviteConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    // Outlives the tap but not the screen: a share cancelled by
+    // navigating away should stop, not finish into a dead context.
+    val shareScope = rememberCoroutineScope()
     var routeStack by rememberSaveable { mutableStateOf(listOf<ScreenRoute>(ScreenRoute.MainTabs)) }
+
+    // An invite link lands the user on the join screen with the code already in
+    // it. Keyed on the code so a second, different invite still opens, and
+    // consumed immediately so it fires once rather than on every recomposition.
+    var pendingInvite by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(inviteCode) {
+        if (inviteCode != null) {
+            pendingInvite = inviteCode
+            routeStack = routeStack + ScreenRoute.JoinGroup
+            onInviteConsumed()
+        }
+    }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     // Survives rotation so a freshly created code is never lost before it is shared.
     var createdGroupCode by rememberSaveable { mutableStateOf<String?>(null) }
@@ -148,6 +191,41 @@ fun MainShell(
         }
     }
 
+    // Tracking-off banner (P2.12), asked of the system rather than of Room.
+    //
+    // This read the health row until 2026-09-06, when that row was caught
+    // claiming isServiceRunning = 1 and isAccessibilityServiceEnabled = 1 on a
+    // device that reported accessibility_enabled = 0 and Bound services:{}. A
+    // package replace kills the process without onDestroy, so nothing writes
+    // false, and the only re-check ran on MainActivity resume — leaving the app
+    // silently reassuring between a rebuild and the next foreground.
+    //
+    // A banner that exists to say "nothing is being recorded" must never be
+    // hidden by a stale cache, so it asks AccessibilityManager directly. See
+    // rememberAccessibilityEnabled.
+    val accessibilityEnabled by rememberAccessibilityEnabled()
+    val trackingOff = !accessibilityEnabled
+
+    // The other outage — the switch is on, but the process was killed and
+    // nothing has been recorded since. Room is the right source here, unlike the
+    // banner above: this asks "when did we last record anything", which is a
+    // fact about our own history rather than about current system state.
+    //
+    // Read only for lastEventTimestamp. Note the Flow cannot emit while tracking
+    // is dead, because emissions come from flushes — so this is evaluated at
+    // composition, which is exactly when the user has opened the app to look.
+    val serviceHealth by ScrollaGraph.scrollRepository.observeServiceHealth()
+        .collectAsState(initial = null)
+
+    val gapHours = serviceHealth?.let { health ->
+        val now = System.currentTimeMillis()
+        if (TrackingGap.isSuspicious(accessibilityEnabled, health.lastEventTimestamp, now)) {
+            TrackingGap.wakingHoursSince(health.lastEventTimestamp, now, java.time.ZoneId.systemDefault())
+        } else {
+            null
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = currentRoute,
@@ -171,19 +249,45 @@ fun MainShell(
                     onShowRecapClick = { navigateTo(ScreenRoute.WeeklyRecap) }
                 )
             }
+            is ScreenRoute.Privacy -> {
+                PrivacyScreen(onBackClick = popBackStack)
+            }
             is ScreenRoute.Settings -> {
                 val settingsViewModel: SettingsViewModel = viewModel()
                 val settingsState by settingsViewModel.uiState.collectAsState()
+
+
+                val reauth = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    val token = runCatching {
+                        com.google.android.gms.auth.api.signin.GoogleSignIn
+                            .getSignedInAccountFromIntent(result.data).result.idToken
+                    }.getOrNull()
+                    settingsViewModel.deleteAccount(context, token) { onSignedOut() }
+                }
 
                 SettingsScreen(
                     serviceHealthState = settingsState.serviceHealth,
                     deviceOem = settingsState.deviceOem,
                     displayName = settingsState.displayName,
                     phoneLinked = settingsState.phoneLinked,
+                    appVersion = settingsState.appVersion,
+                    updateVersion = settingsState.updateVersion,
+                    onUpdateClick = {
+                        // Handed to the browser and the system installer rather
+                        // than downloaded in-app: that needs
+                        // REQUEST_INSTALL_PACKAGES and a PackageInstaller
+                        // session whose failure modes all end with a
+                        // half-installed app on someone else's phone. This is
+                        // the same flow they already completed once.
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(UpdateCheck.DOWNLOAD_URL))
+                        )
+                    },
                     onBackClick = popBackStack,
                     onSignOutClick = {
-                        settingsViewModel.signOut(context)
-                        onSignedOut()
+                        settingsViewModel.signOut(context, onSignedOut)
                     },
                     onExportDataClick = {
                         settingsViewModel.exportData(context) { uri ->
@@ -201,11 +305,16 @@ fun MainShell(
                             context.startActivity(Intent.createChooser(send, null))
                         }
                     },
+                    onPrivacyClick = { navigateTo(ScreenRoute.Privacy) },
+                    onClearHistoryClick = { settingsViewModel.clearAppHistory() },
+                    isClearingHistory = settingsState.isClearingHistory,
+                    clearHistoryResult = settingsState.clearHistoryResult,
+                    onDismissClearHistoryResult = { settingsViewModel.dismissClearHistoryResult() },
                     isDeleting = settingsState.isDeleting,
                     deleteError = settingsState.deleteError,
                     onDismissDeleteError = { settingsViewModel.dismissDeleteError() },
                     onDeleteAccountClick = {
-                        settingsViewModel.deleteAccount(context) { onSignedOut() }
+                        reauth.launch(com.scrolla.auth.AuthRepository().reauthIntent(context))
                     },
                     onFixBatteryClick = {
                         // The health card's action button was inert, which is the
@@ -238,6 +347,16 @@ fun MainShell(
                 val recordsViewModel: PersonalRecordsViewModel = viewModel()
                 val recordsState by recordsViewModel.uiState.collectAsState()
 
+                // These ViewModels are activity-scoped: `viewModel()` here resolves
+                // to the Activity, because this router is a `when (currentRoute)`
+                // rather than a NavHost with per-destination stores. So `init` runs
+                // once per process and navigating away and back reuses the same
+                // instance — the screen would keep showing whatever it loaded the
+                // first time it was ever opened. Found 2026-09-07 when the group
+                // record was corrected in Firestore and Hall of Fame went on
+                // displaying the old figure until the app was force-stopped.
+                LaunchedEffect(Unit) { recordsViewModel.refresh() }
+
                 PersonalRecordsScreen(
                     hasData = recordsState.hasData,
                     bestDayKm = recordsState.bestDayKm,
@@ -250,6 +369,16 @@ fun MainShell(
             is ScreenRoute.HallOfFame -> {
                 val fameViewModel: HallOfFameViewModel = viewModel()
                 val fameState by fameViewModel.uiState.collectAsState()
+
+                // These ViewModels are activity-scoped: `viewModel()` here resolves
+                // to the Activity, because this router is a `when (currentRoute)`
+                // rather than a NavHost with per-destination stores. So `init` runs
+                // once per process and navigating away and back reuses the same
+                // instance — the screen would keep showing whatever it loaded the
+                // first time it was ever opened. Found 2026-09-07 when the group
+                // record was corrected in Firestore and Hall of Fame went on
+                // displaying the old figure until the app was force-stopped.
+                LaunchedEffect(Unit) { fameViewModel.refresh() }
 
                 HallOfFameScreen(
                     hasRecord = fameState.hasRecord,
@@ -321,8 +450,9 @@ fun MainShell(
                 val leaderboardViewModel: LeaderboardViewModel = viewModel()
                 val isLoading by groupViewModel.isLoading.collectAsState()
                 val errorMessage by groupViewModel.errorMessage.collectAsState()
-                
+
                 JoinGroupScreen(
+                    initialCode = pendingInvite.orEmpty(),
                     isLoading = isLoading,
                     errorMessage = errorMessage,
                     onBackClick = {
@@ -338,9 +468,9 @@ fun MainShell(
                             selectedTab = 1
                         }
                     },
-                    onCreateGroupClick = { 
+                    onCreateGroupClick = {
                         groupViewModel.clearError()
-                        navigateTo(ScreenRoute.CreateGroup) 
+                        navigateTo(ScreenRoute.CreateGroup)
                     }
                 )
             }
@@ -379,24 +509,68 @@ fun MainShell(
                 val recapViewModel: WeeklyRecapViewModel = viewModel()
                 val recapState by recapViewModel.uiState.collectAsState()
 
+                // These ViewModels are activity-scoped: `viewModel()` here resolves
+                // to the Activity, because this router is a `when (currentRoute)`
+                // rather than a NavHost with per-destination stores. So `init` runs
+                // once per process and navigating away and back reuses the same
+                // instance — the screen would keep showing whatever it loaded the
+                // first time it was ever opened. Found 2026-09-07 when the group
+                // record was corrected in Firestore and Hall of Fame went on
+                // displaying the old figure until the app was force-stopped.
+                LaunchedEffect(Unit) { recapViewModel.refresh() }
+
                 WeeklyRecapScreen(
                     weeklyDistanceKm = recapState.weeklyDistanceKm,
                     landmarkText = recapState.landmarkText,
                     hasData = recapState.hasData,
                     onSkipClick = popBackStack,
                     onShareClick = {
-                        // S3.5's Bitmap card is not built yet; sharing the figure
-                        // as text is honest and does something, where popping the
-                        // back stack looked like the share had silently failed.
-                        val message = String.format(
-                            ScrollaStrings.RECAP_SHARE_TEMPLATE,
-                            DistanceFormatter.formatDistance(recapState.weeklyDistanceKm)
-                        )
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, message)
+                        // The card is built off the main thread. It is a
+                        // 1080x1350 PNG and the compress alone is long enough to
+                        // drop frames on a tap, which on the one screen meant to
+                        // make someone want to post would read as the app
+                        // hanging.
+                        shareScope.launch {
+                            val uri = withContext(Dispatchers.Default) {
+                                runCatching {
+                                    val card = RecapCard.render(
+                                        context = context,
+                                        weekKm = recapState.weeklyDistanceKm,
+                                        landmark = recapState.landmarkText
+                                    )
+                                    RecapCard.writeToCache(
+                                        context,
+                                        card,
+                                        LocalDate.now().toString()
+                                    )
+                                }.getOrNull()
+                            }
+
+                            if (uri == null) {
+                                // Say so rather than opening a chooser with
+                                // nothing attached. A share that silently
+                                // degrades to text is worse than one that admits
+                                // it failed: the user posts the wrong thing and
+                                // never finds out.
+                                ScrollaMessages.show(ScrollaStrings.RECAP_SHARE_FAILED)
+                                return@launch
+                            }
+
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    RecapCard.shareText(recapState.weeklyDistanceKm)
+                                )
+                                // Without this the receiving app gets a URI it
+                                // is not allowed to open, which most of them
+                                // report as "couldn't load image" rather than as
+                                // a permission problem.
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(send, null))
                         }
-                        context.startActivity(Intent.createChooser(send, null))
                     }
                 )
             }
@@ -404,11 +578,34 @@ fun MainShell(
                 val breakdownViewModel: AppBreakdownViewModel = viewModel()
                 val breakdownState by breakdownViewModel.uiState.collectAsState()
 
+                // These ViewModels are activity-scoped: `viewModel()` here resolves
+                // to the Activity, because this router is a `when (currentRoute)`
+                // rather than a NavHost with per-destination stores. So `init` runs
+                // once per process and navigating away and back reuses the same
+                // instance — the screen would keep showing whatever it loaded the
+                // first time it was ever opened. Found 2026-09-07 when the group
+                // record was corrected in Firestore and Hall of Fame went on
+                // displaying the old figure until the app was force-stopped.
+                LaunchedEffect(Unit) { breakdownViewModel.refresh() }
+
+                // The board is read here, not inside AppBreakdownViewModel
+                // (BUILD_PLAN 3.4). That ViewModel has no GroupRepository on
+                // purpose, so the per-app figures have no code path to the
+                // cloud — DATA_CONTRACT §3.2 — and joining the two halves in
+                // this router keeps it that way. Only one number crosses: how
+                // much a 20% cut would save. No app name, no app total.
+                val nudgeViewModel: LeaderboardViewModel = viewModel()
+                val nudgeBoard by nudgeViewModel.uiState.collectAsState()
+                LaunchedEffect(Unit) { nudgeViewModel.refreshIfStale() }
+
                 AppBreakdownScreen(
                     hasData = breakdownState.hasData,
                     topApp = breakdownState.topApp,
-                    // Needs the group leaderboard, which needs A's sync.
-                    targetRank = null,
+                    targetRank = cutNudgeRank(
+                        topAppKm = breakdownState.apps.firstOrNull()?.distanceKm ?: 0f,
+                        selfKm = nudgeBoard.entries.firstOrNull { it.isSelf }?.distanceKm,
+                        memberKm = nudgeBoard.entries.map { it.distanceKm }
+                    )?.let { ScrollaFormatters.formatOrdinal(it) },
                     apps = breakdownState.apps,
                     onBackClick = popBackStack
                 )
@@ -416,11 +613,176 @@ fun MainShell(
         }
     }
 
+        // Only over the tabs, never over a pushed screen.
+        //
+        // These banners are aligned to the top of the outer Box, which makes
+        // them an overlay rather than a row — so on any detail screen they sat
+        // on top of that screen's own back arrow and title. Seen on device
+        // 2026-09-15 on the join screen, which is the worst possible place for
+        // it: a new user has tracking off by definition, so the very first
+        // screen an invite link opens for them was one with no visible way back
+        // and no title saying what it was.
+        //
+        // The banner is ambient awareness for the main surface. A detail screen
+        // is transient and the banner is still there when they return.
+        if (currentRoute is ScreenRoute.MainTabs) {
+        if (trackingOff) {
+            TrackingOffBanner(
+                onFixClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+            )
+        } else if (gapHours != null) {
+            // Deliberately `else if`. Both messages explain missing data, and
+            // showing them together would give one problem two different causes
+            // and two different fixes. "Switched off" is the more actionable
+            // explanation, so it wins when both are true.
+            TrackingGapBanner(
+                wakingHours = gapHours,
+                onFixClick = {
+                    // Straight to the OEM screen: the switch is on, so
+                    // Accessibility is not the problem here. Falls back to app
+                    // info when no OEM intent resolves, so the button is never
+                    // inert — the failure mode the health card's button had.
+                    if (!BatteryWhitelistHelper().openBatterySettings(context)) {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null)
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+            )
+        }
+        }
+
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+        )
+    }
+}
+
+/**
+ * Sits above every tab whenever tracking is off (P2.12). Uses the error role so
+ * it reads as a problem, not a tip, and carries the one action that resolves it.
+ * It intentionally cannot be dismissed: the state it reports is real and
+ * persistent, and a dismissable warning about silent data loss would just be
+ * swiped away and forgotten — which is the failure it exists to prevent.
+ */
+/**
+ * The switch is on, but nothing has been recorded for hours.
+ *
+ * Same shape as [TrackingOffBanner] on purpose — one visual language for "your
+ * data has a hole in it", whatever caused it. What differs is the headline,
+ * which leads with the measured gap rather than a state: the user has no way to
+ * notice this themselves, since on a reverse leaderboard a dead tracker and a
+ * disciplined day are the same number.
+ */
+@Composable
+private fun TrackingGapBanner(
+    wakingHours: Double,
+    onFixClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.scrollaColors
+    // Rounded to whole hours. The underlying figure is a proxy built on assumed
+    // waking hours, and "7 hours" claims about as much precision as it has;
+    // "6.8 hours" would dress a heuristic up as a measurement.
+    val hours = wakingHours.roundToInt().coerceAtLeast(1)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.warningContainer)
+            .border(1.dp, colors.warning.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .bounceClick(onClick = onFixClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Warning,
+            contentDescription = null,
+            tint = colors.warning,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = String.format(
+                    ScrollaStrings.BANNER_GAP_TITLE_TEMPLATE,
+                    if (hours == 1) "an hour" else "$hours hours"
+                ),
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.onWarningContainer
+            )
+            Text(
+                text = ScrollaStrings.BANNER_GAP_BODY,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onWarningContainer.copy(alpha = 0.85f)
+            )
+        }
+        Text(
+            text = ScrollaStrings.BANNER_GAP_ACTION,
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.warning
+        )
+    }
+}
+
+@Composable
+private fun TrackingOffBanner(
+    onFixClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.scrollaColors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.warningContainer)
+            .border(1.dp, colors.warning.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .bounceClick(onClick = onFixClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Warning,
+            contentDescription = null,
+            tint = colors.warning,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = ScrollaStrings.BANNER_TRACKING_OFF_TITLE,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.onWarningContainer
+            )
+            Text(
+                text = ScrollaStrings.BANNER_TRACKING_OFF_BODY,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onWarningContainer.copy(alpha = 0.85f)
+            )
+        }
+        Text(
+            text = ScrollaStrings.BANNER_TRACKING_OFF_ACTION,
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.warning
         )
     }
 }
@@ -519,11 +881,13 @@ private fun MainTabsScreen(
                     LeaderboardScreen(
                         groupName = boardState.activeGroup?.groupName
                             ?: ScrollaStrings.LEADERBOARD_NO_GROUP_TITLE,
-                        mostImprovedName = null,
+                        mostImprovedName = boardState.mostImproved?.displayName,
+                        mostImprovedIsSelf = boardState.mostImproved?.isSelf == true,
                         entries = boardState.entries,
                         groupStats = boardState.groupStats ?: GroupStats(0f, 0f, 0f),
                         groupBestDay = boardState.groupBestDay,
                         memberCount = boardState.activeGroup?.memberCount,
+                        isFromCache = boardState.isFromCache,
                         errorMessage = boardState.errorMessage,
                         onRetryClick = { leaderboardViewModel.refresh() },
                         isRefreshing = boardState.isRefreshing,
@@ -634,4 +998,3 @@ private fun ScrollaNavigationBar(
         }
     }
 }
-

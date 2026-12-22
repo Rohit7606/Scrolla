@@ -105,8 +105,14 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     serviceHealthState: com.scrolla.room.ServiceHealthState? = null,
     deviceOem: String = "Samsung",
-    displayName: String = "Rohit",
+    // Blank, not a name. A default that renders plausibly is one forgotten
+    // argument away from being shown to a user as their own data (P4.2).
+    displayName: String = "",
     phoneLinked: Boolean = false,
+    appVersion: String = "1.0",
+    /** Non-null when a newer build is published. See [com.scrolla.update.UpdateCheck]. */
+    updateVersion: String? = null,
+    onUpdateClick: () -> Unit = {},
     onBackClick: () -> Unit = {},
     onFixBatteryClick: () -> Unit = {},
     onEditNameClick: () -> Unit = {},
@@ -114,6 +120,17 @@ fun SettingsScreen(
     onSignOutClick: () -> Unit = {},
     onDeleteAccountClick: () -> Unit = {},
     onExportDataClick: () -> Unit = {},
+    /** Opens the Privacy screen (BUILD_PLAN 1.6). */
+    onPrivacyClick: () -> Unit = {},
+    /** Clears per-app history. Scrolla keeps it indefinitely by decision, so
+     *  this is the user's way to undo that. */
+    onClearHistoryClick: () -> Unit = {},
+    /** True while the clear is in flight. */
+    isClearingHistory: Boolean = false,
+    /** Non-null once a clear has finished — the outcome to report, success or
+     *  failure. Silence after a destructive tap reads as "nothing happened". */
+    clearHistoryResult: String? = null,
+    onDismissClearHistoryResult: () -> Unit = {},
     /** True while deletion is in flight — the row must not be tappable twice. */
     isDeleting: Boolean = false,
     /** Non-null when deletion failed. Shown instead of closing silently, because
@@ -128,6 +145,7 @@ fun SettingsScreen(
     var showSignOutConfirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var showDeleteConfirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var deleteConfirmText by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var showClearHistoryConfirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var hapticsOn by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf(ScrollaHaptics.isEnabled(ctx))
@@ -144,6 +162,50 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = onDismissDeleteError) {
                     Text(ScrollaStrings.ERROR_DISMISS)
+                }
+            }
+        )
+    }
+
+    // Reports the outcome either way. A destructive action that returns to a
+    // silent screen leaves the user unable to tell success from failure.
+    if (clearHistoryResult != null) {
+        AlertDialog(
+            onDismissRequest = onDismissClearHistoryResult,
+            title = { Text(ScrollaStrings.SETTINGS_CLEAR_HISTORY_TITLE) },
+            text = { Text(clearHistoryResult) },
+            confirmButton = {
+                TextButton(onClick = onDismissClearHistoryResult) {
+                    Text(ScrollaStrings.ERROR_DISMISS)
+                }
+            }
+        )
+    }
+
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            title = { Text(ScrollaStrings.SETTINGS_CLEAR_HISTORY_TITLE) },
+            text = { Text(ScrollaStrings.SETTINGS_CLEAR_HISTORY_BODY) },
+            // No type-to-confirm here, unlike account deletion. This is
+            // recoverable in the sense that matters — the user keeps every
+            // distance figure, their records and their group standing — so
+            // gating it behind typing a word would be friction that teaches
+            // people to ignore the gate on the one action that needs it.
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearHistoryConfirm = false
+                    onClearHistoryClick()
+                }) {
+                    Text(
+                        ScrollaStrings.SETTINGS_CLEAR_HISTORY_CONFIRM,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) {
+                    Text(ScrollaStrings.SETTINGS_CLEAR_HISTORY_CANCEL)
                 }
             }
         )
@@ -347,6 +409,24 @@ fun SettingsScreen(
                         ).joinToString(" · "),
                         modifier = Modifier.padding(horizontal = spacing.medium)
                     )
+
+                    // Always here, not only when the health card has already gone
+                    // amber. The OEM background-kill steps moved out of onboarding
+                    // (OnboardingFlow.ASK_OEM_SETTINGS_UP_FRONT), and the only
+                    // other way to reach them is the card's button, which appears
+                    // solely in the INTERRUPTED and UNKNOWN states. Without this
+                    // row, deferring them would have half-hidden them: fine for
+                    // someone waiting to be told, useless for someone who wants to
+                    // set their phone up properly on day one.
+                    Spacer(modifier = Modifier.height(spacing.medium))
+                    SettingsItem(
+                        label = ScrollaStrings.SETTINGS_KEEP_RUNNING_LABEL,
+                        value = String.format(
+                            ScrollaStrings.SETTINGS_KEEP_RUNNING_VALUE_TEMPLATE,
+                            deviceOem
+                        ),
+                        onClick = onFixBatteryClick
+                    )
                 }
             }
 
@@ -366,9 +446,31 @@ fun SettingsScreen(
                             .padding(horizontal = spacing.medium)
                             .bentoCard(padding = 0.dp) // Tightly pack the items
                     ) {
+                        // Installed outside the Play Store, so nothing else
+                        // will ever tell anyone a new build exists. Ordinary
+                        // text, never the accent — coral means "you, here,
+                        // now" and an app version is none of those.
+                        SettingsItem(
+                            label = ScrollaStrings.SETTINGS_VERSION_LABEL,
+                            value = updateVersion
+                                ?.let { String.format(ScrollaStrings.SETTINGS_UPDATE_TEMPLATE, it) }
+                                ?: appVersion,
+                            onClick = onUpdateClick,
+                            enabled = updateVersion != null
+                        )
+
+                        androidx.compose.material3.HorizontalDivider(
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+
                         SettingsItem(
                             label = ScrollaStrings.SETTINGS_DISPLAY_NAME_LABEL,
-                            value = displayName,
+                            // Real data when Auth has it. Blank is possible —
+                            // FirebaseUser.displayName can be null even for a
+                            // Google account — and that is the only case where
+                            // "not yet available" is a true statement here.
+                            value = displayName.ifBlank { ScrollaStrings.SETTINGS_NOT_YET_AVAILABLE },
                             onClick = onEditNameClick,
                             enabled = false
                         )
@@ -380,7 +482,11 @@ fun SettingsScreen(
                         
                         SettingsItem(
                             label = ScrollaStrings.SETTINGS_BACKUP_LABEL,
-                            value = if (phoneLinked) ScrollaStrings.SETTINGS_BACKUP_LINKED else ScrollaStrings.SETTINGS_BACKUP_ADD,
+                            // "Add phone number" is an offer, and S1.B4 is not
+                            // built, so offering it on a dead row is the lie the
+                            // disabled state was there to avoid. Say the feature
+                            // is missing until linking actually exists.
+                            value = if (phoneLinked) ScrollaStrings.SETTINGS_BACKUP_LINKED else ScrollaStrings.SETTINGS_NOT_YET_AVAILABLE,
                             onClick = onAddPhoneClick,
                             valueColor = if (phoneLinked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                             enabled = false
@@ -436,11 +542,45 @@ fun SettingsScreen(
                         )
 
                         SettingsItem(
+                            // Above the whole Export / Clear / Delete ladder,
+                            // because it is the row that explains what the
+                            // other three are acting on. Read-only, so it also
+                            // breaks the run of three destructive rows.
+                            label = ScrollaStrings.SETTINGS_PRIVACY_LABEL,
+                            onClick = onPrivacyClick
+                        )
+
+                        androidx.compose.material3.HorizontalDivider(
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+
+                        SettingsItem(
                             // Sits directly above Delete on purpose: the moment
                             // someone is looking for the way out is the moment
                             // they might want to take their data with them.
                             label = ScrollaStrings.SETTINGS_EXPORT_LABEL,
                             onClick = onExportDataClick
+                        )
+
+                        androidx.compose.material3.HorizontalDivider(
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+
+                        SettingsItem(
+                            // Between Export and Delete deliberately: the three
+                            // rows form a ladder of increasing finality, and a
+                            // user who wants less data held about them should
+                            // meet the smaller option before the nuclear one.
+                            label = if (isClearingHistory) {
+                                ScrollaStrings.SETTINGS_CLEAR_HISTORY_IN_PROGRESS
+                            } else {
+                                ScrollaStrings.SETTINGS_CLEAR_HISTORY_LABEL
+                            },
+                            onClick = { showClearHistoryConfirm = true },
+                            isDestructive = true,
+                            enabled = !isClearingHistory
                         )
 
                         androidx.compose.material3.HorizontalDivider(
@@ -593,8 +733,16 @@ private fun SettingsItem(
                 .copy(alpha = rowAlpha)
         )
 
+        // `enabled` controls whether the row can be *tapped*, and says nothing
+        // about whether the value exists. It used to overwrite the value with
+        // "Not yet available" whenever the row was disabled, so Settings told a
+        // signed-in user their display name was unavailable while Auth was
+        // holding it — a confident false statement about data the app had, which
+        // is the failure this app's honesty rule exists to prevent. A row that
+        // genuinely has nothing to show now says so at the call site, where the
+        // absence is actually known.
         Text(
-            text = if (enabled) (value ?: "") else ScrollaStrings.SETTINGS_NOT_YET_AVAILABLE,
+            text = value ?: "",
             style = MaterialTheme.typography.bodyLarge,
             color = if (enabled) valueColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = rowAlpha)
         )
