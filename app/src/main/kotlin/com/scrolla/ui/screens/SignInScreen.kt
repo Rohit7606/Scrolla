@@ -62,9 +62,10 @@ fun SignInScreen(
     var isLoading by remember { mutableStateOf(false) }
 
     // Build the GoogleSignInClient once, tied to this composition.
-    val googleSignInClient = remember {
+    val clientId = androidx.compose.ui.res.stringResource(R.string.default_web_client_id)
+    val googleSignInClient = remember(context, clientId) {
         val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestIdToken(context.getString(R.string.default_web_client_id))
+            .requestIdToken(clientId)
             .requestEmail()
             .build()
         GoogleSignIn.getClient(context, gso)

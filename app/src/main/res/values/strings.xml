@@ -1,4 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Scrolla</string>
+
+    <!-- Widget (BUILD_PLAN 3.1). In strings.xml rather than ScrollaStrings
+         because RemoteViews layouts and the widget manifest entry can only
+         reference Android resources. -->
+    <string name="widget_today_label">TODAY</string>
+    <string name="widget_today_description">Scroll distance today</string>
+    <!-- The landmark names already carry their own descriptor ("Eiffel Tower
+         height", "marathon distance"), so the lead-in must not repeat it. The
+         first version read "about the height of Eiffel Tower height" on a real
+         home screen. Same approx form Home uses. -->
+    <string name="widget_landmark_prefix">≈ %1$s</string>
+    <string name="widget_empty_landmark">start scrolling to see your distance</string>
+    <!-- Shown in the widget picker before any real data is read. A plausible
+         figure would be a fabricated one, so the preview shows the same empty
+         state a new user actually gets. -->
+    <string name="widget_placeholder_value">0</string>
+    <string name="widget_placeholder_unit">m</string>
+    <string name="widget_placeholder_landmark">start scrolling to see your distance</string>
+
+    <!-- Medium (S3.9) -->
+    <string name="widget_medium_description">Scroll distance and your group standing</string>
+    <string name="widget_standing_label">STANDING</string>
+    <string name="widget_week_label">THIS WEEK</string>
+    <string name="widget_placeholder_rank">--</string>
+    <string name="widget_placeholder_rank_detail">join a group to compare</string>
+    <string name="widget_rank_detail">of %1$d today in %2$s</string>
+    <string name="widget_no_group">join a group to compare</string>
+
+    <!-- Large (S3.9) -->
+    <string name="widget_large_description">Your week, your apps and your group</string>
+    <string name="widget_chart_description">Scroll distance for the last seven days</string>
+    <string name="widget_week_total_label">7 DAYS</string>
+    <string name="widget_week_avg_label">DAILY AVG</string>
+    <string name="widget_week_best_label">BEST DAY</string>
+    <string name="widget_apps_label">TOP APPS</string>
+    <string name="widget_board_label">GROUP</string>
+    <string name="widget_row_empty">--</string>
+    <string name="widget_no_apps_yet">nothing yet today</string>
+    <!-- Matches LEADERBOARD_SELF_NAME so the widget and the Group tab refer to
+         the same person the same way. -->
+    <string name="widget_board_self">You</string>
 </resources>

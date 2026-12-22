@@ -77,6 +77,8 @@ class AuthRepository {
     /** Firebase will not delete an account whose sign-in is too old. */
     object RecentLoginRequired : Exception("Please sign in again before deleting your account")
 
+    fun reauthIntent(context: Context) = googleClient(context).signInIntent
+
     private fun googleClient(context: Context) = GoogleSignIn.getClient(
         context,
         GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)

@@ -19,18 +19,17 @@ interface ServiceHealthDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun ensureRowExists(state: ServiceHealthState)
 
-    /**
-     * Whole-row replace. Retained for backward compatibility but no longer
-     * called from any hot path — all frequent writers use targeted updates
-     * below to avoid read-then-write races on the singleton row.
-     */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(state: ServiceHealthState)
+    // A8 (AUDIT_A_TRACK.md): `upsert()` and `getOnce()` were removed here.
+    //
+    // Both were left over from the fetch-then-copy pattern of A's decision log
+    // #4, and both had zero callers once the targeted updates below replaced
+    // it. They are not neutral dead code: together they are precisely the
+    // read-then-write pair that caused the lost-update race on this singleton
+    // row, so keeping them available invites reintroducing the bug the targeted
+    // queries exist to prevent. Row creation is `ensureRowExists` (IGNORE, so
+    // it cannot clobber), and reading is `observe()`.
 
     // --- Reads ---
-
-    @Query("SELECT * FROM service_health WHERE id = 1 LIMIT 1")
-    suspend fun getOnce(): ServiceHealthState?
 
     @Query("SELECT * FROM service_health WHERE id = 1")
     fun observe(): Flow<ServiceHealthState?>
@@ -54,7 +53,7 @@ interface ServiceHealthDao {
      * - [flushTs]: when the flush completed (System.currentTimeMillis at flush time)
      * - [eventTs]: when the most recent event was received (@Volatile in-memory field)
      */
-    @Query("UPDATE service_health SET lastRoomFlushTimestamp = :flushTs, lastEventTimestamp = :eventTs, degradedReason = null WHERE id = 1")
+    @Query("UPDATE service_health SET lastRoomFlushTimestamp = :flushTs, lastEventTimestamp = MAX(lastEventTimestamp, :eventTs), degradedReason = null WHERE id = 1")
     suspend fun markFlushSuccess(flushTs: Long, eventTs: Long)
 
     /**
@@ -65,10 +64,25 @@ interface ServiceHealthDao {
     suspend fun markFlushFailed(reason: String, eventTs: Long)
 
     /** Successful Firestore sync: stamps the sync timestamp and clears degraded. */
-    @Query("UPDATE service_health SET lastFirestoreSyncTimestamp = :timestamp, degradedReason = null WHERE id = 1")
+    @Query("UPDATE service_health SET lastFirestoreSyncTimestamp = :timestamp WHERE id = 1")
     suspend fun markSyncSuccess(timestamp: Long)
 
-    /** Failed Firestore sync: records the reason without touching any timestamp. */
-    @Query("UPDATE service_health SET degradedReason = :reason WHERE id = 1")
-    suspend fun markSyncFailed(reason: String)
+    /**
+     * Deleted, not deprecated (BUILD_PLAN 2.7).
+     *
+     * `markSyncFailed` wrote a *network* failure into `degradedReason`, which
+     * the Settings health card reads as a *tracking* failure — so a user with
+     * no signal was told "Tracking may be limited ... this may be a battery
+     * restriction" and pointed at battery settings, while tracking was working
+     * perfectly. That is finding A6 with a different caller; see the comment in
+     * `ScrollRepository.triggerFirestoreSync()`.
+     *
+     * Removed rather than left unused, because an unused DAO method that writes
+     * the wrong field is an invitation. A failed sync is visible in the two
+     * places it should be: `lastFirestoreSyncTimestamp` stops advancing, which
+     * the card renders as "Last synced ...", and Crashlytics gets a non-fatal.
+     *
+     * If sync health ever needs its own user-facing state, it needs its own
+     * column — P2.4e — not this one back.
+     */
 }

@@ -27,6 +27,10 @@ render.experimental.xml
 *.jks
 *.keystore
 
+# Signing credentials (P0.2c). Contains the keystore password in plain text.
+# keystore.properties.example is committed instead, to document the shape.
+keystore.properties
+
 # Google Services (e.g. APIs or Firebase)
 
 # Android Profiling
@@ -52,3 +56,14 @@ scrolla_database
 # Design canvas seeded payloads (~2MB of generated editor code each).
 # The .dc.html sources and canvas.json next to them are the real work.
 Artifacts/*/scrolla-*.html
+
+# Tester email lists for App Distribution — other people's addresses,
+# and this repo has a public sibling.
+testers.txt
+
+.firebaserc
+**/google-services.json
+*.p12
+*.pem
+*.apk
+*.aab

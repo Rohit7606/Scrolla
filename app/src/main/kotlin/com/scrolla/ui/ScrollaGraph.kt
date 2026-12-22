@@ -1,6 +1,8 @@
 package com.scrolla.ui
 
 import android.content.Context
+import com.scrolla.auth.AccountScope
+import com.scrolla.firestore.SyncEngine
 import com.scrolla.room.ScrollRepository
 import com.scrolla.room.ScrollRepositoryImpl
 import com.scrolla.room.ScrollaDatabase
@@ -70,17 +72,34 @@ object ScrollaGraph {
         return segment.replaceFirstChar { it.uppercase() }
     }
 
-    val scrollRepository: ScrollRepository by lazy {
-        val context = appContext
-            ?: error(
-                "ScrollaGraph.init() was never called. It must run in " +
-                    "ScrollaApplication.onCreate() before any ViewModel is constructed."
-            )
-        val database = ScrollaDatabase.getDatabase(context)
-        ScrollRepositoryImpl(
-            scrollEventDao = database.scrollEventDao(),
-            dailyTotalDao = database.dailyTotalDao(),
-            serviceHealthDao = database.serviceHealthDao()
+    /**
+     * The one [SyncEngine] for this process (BUILD_PLAN 1.1).
+     *
+     * Deliberately shared between `SyncViewModel` and `SyncWorker`. The engine
+     * serialises sync passes against itself, so a foreground pass and a
+     * background one can only be stopped from doing the same work twice if they
+     * are holding the same instance. Two engines would each be perfectly
+     * well-behaved on their own and race each other — the 2026-09-14 duplicate
+     * bug rebuilt with more moving parts.
+     */
+    private class Session(val owner: String?, val context: Context) {
+        private val database = ScrollaDatabase.getDatabase(context, owner)
+        val repository = ScrollRepositoryImpl(
+            database.scrollEventDao(), database.dailyTotalDao(), database.serviceHealthDao(),
+            currentUserId = { owner?.takeIf { AccountScope.active(context) == it } }
         )
+        val engine by lazy { SyncEngine(repository, owner, context) }
     }
+
+    private var session: Session? = null
+
+    @Synchronized
+    private fun current(): Session {
+        val owner = AccountScope.uid
+        return session?.takeIf { it.owner == owner }
+            ?: Session(owner, checkNotNull(appContext)).also { session = it }
+    }
+
+    val syncEngine: SyncEngine get() = current().engine
+    val scrollRepository: ScrollRepository get() = current().repository
 }

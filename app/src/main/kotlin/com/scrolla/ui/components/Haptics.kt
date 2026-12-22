@@ -71,9 +71,12 @@ object ScrollaHaptics {
             // short: anything longer stops reading as a tick and starts reading
             // as a notification.
             val ms = if (light) 12L else 24L
-            vibrator.vibrate(
-                VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)
-            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(ms)
+            }
         }
     }
 

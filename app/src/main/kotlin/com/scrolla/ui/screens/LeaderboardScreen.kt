@@ -74,6 +74,9 @@ fun LeaderboardScreen(
     modifier: Modifier = Modifier,
     groupName: String = "College Friends",
     mostImprovedName: String? = "Lewis",
+    /** Changes the verb, nothing else. "You has improved most this week" is the
+     *  kind of thing that gets screenshotted. */
+    mostImprovedIsSelf: Boolean = false,
     entries: List<LeaderboardEntry> = listOf(
         LeaderboardEntry("Lewis", 1.2f),
         LeaderboardEntry("You", 2.3f, isSelf = true),
@@ -87,6 +90,11 @@ fun LeaderboardScreen(
     emptyBoardMessage: String = ScrollaStrings.LEADERBOARD_EMPTY_NO_TOTALS,
     /** How many people are in this group, including those who have not synced today. */
     memberCount: Int? = null,
+    /** True when these rows came from Firestore's local cache rather than the
+     *  server (BUILD_PLAN 2.7a). The board stays — it is the last true thing we
+     *  knew — but "N of M synced today" is a claim about right now, and a caption
+     *  has to say when it is not. */
+    isFromCache: Boolean = false,
     /** Opens the group switcher. Null hides the affordance entirely. */
     onSwitchGroupClick: (() -> Unit)? = null,
     /** A failed read. Shown in place of the empty state, which would otherwise
@@ -166,6 +174,17 @@ fun LeaderboardScreen(
             if (memberCount != null && memberCount > 0) {
                 Text(
                     text = "${entries.size} of $memberCount synced today",
+                    style = ScrollaType.Caption,
+                    color = colors.textLow
+                )
+            }
+            // Directly under the claim it qualifies, not in a banner at the top
+            // of the screen. "3 of 5 synced today" is the sentence that stops
+            // being true when the read came off the disk, so the correction
+            // belongs against it.
+            if (isFromCache) {
+                Text(
+                    text = ScrollaStrings.LEADERBOARD_FROM_CACHE,
                     style = ScrollaType.Caption,
                     color = colors.textLow
                 )
@@ -254,9 +273,10 @@ fun LeaderboardScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
+                val ranks = com.scrolla.firestore.ScorePolicy.ranks(entries.map { it.distanceKm })
                 entries.forEachIndexed { index, entry ->
                     LeaderboardRow(
-                        rank = index + 1,
+                        rank = ranks[index],
                         name = if (entry.isSelf) ScrollaStrings.LEADERBOARD_SELF_NAME else entry.displayName,
                         distanceKm = entry.distanceKm,
                         isSelf = entry.isSelf
@@ -282,7 +302,11 @@ fun LeaderboardScreen(
                     tint = colors.improving
                 )
                 Text(
-                    text = "$mostImprovedName${ScrollaStrings.LEADERBOARD_MOST_IMPROVED}",
+                    text = mostImprovedName + if (mostImprovedIsSelf) {
+                        ScrollaStrings.LEADERBOARD_MOST_IMPROVED_SELF
+                    } else {
+                        ScrollaStrings.LEADERBOARD_MOST_IMPROVED
+                    },
                     style = ScrollaType.Caption,
                     color = colors.improving
                 )
