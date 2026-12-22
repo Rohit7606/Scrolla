@@ -23,6 +23,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: python3 tools/debug-config.py
       - run: bash gradlew --no-configuration-cache --continue :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
       - uses: actions/upload-artifact@v4
         if: always()
         with:
