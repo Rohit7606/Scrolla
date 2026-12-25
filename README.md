@@ -1,36 +1,34 @@
-![Scrolla with Home and Insights](docs/assets/banner-a.webp)
+[![Scrolla with Home and Insights](docs/assets/banner-a.webp)](docs/assets/banner-a.webp)
 
 # Scrolla
 
-Scrolla estimates how far you scroll on Android each day. Compare your daily distance with friends on a group leaderboard.
+Scrolla estimates your daily scrolling distance on Android and ranks friends on a reverse leaderboard. **The less you scroll, the higher you rank.**
 
-**The less you scroll, the higher you rank.**
+[![Android](docs/assets/android.svg)](app/src/main/AndroidManifest.xml) [![Kotlin](docs/assets/kotlin.svg)](gradle/libs.versions.toml) [![Jetpack Compose](docs/assets/compose.svg)](app/build.gradle.kts) [![Firebase](docs/assets/firebase.svg)](docs/PRIVACY.md)
 
-![Android 7.0 and up](docs/assets/android.svg) ![Kotlin](docs/assets/kotlin.svg) ![Jetpack Compose](docs/assets/compose.svg) ![Firebase](docs/assets/firebase.svg)
+[Download APK](https://github.com/Rohit7606/scrolla-releases/releases/latest/download/scrolla.apk) · [Installation Guide](https://rohit7606.github.io/scrolla-releases/)
 
-**[Download APK](https://github.com/Rohit7606/scrolla-releases/releases/latest/download/scrolla.apk) · [Installation guide](https://rohit7606.github.io/scrolla-releases/) · [Technical documentation](#documentation)**
-
-[Gallery](#gallery) · [Features](#key-features) · [Measurement](#measurement) · [Architecture](#architecture) · [Setup](#setup) · [Verification](#verification) · [Privacy](#privacy) · [Limitations](#known-limitations)
-
-**Version guide** — This page describes development source. The [1.0.227 source tag](https://github.com/Rohit7606/Scrolla/tree/v1.0.227) predates the account separation, group rules, ranking and persistence changes described below. Check the release notes before installing an APK.
-
-## Gallery
+## Compare your day with friends
 
 <a href="docs/assets/home-full.webp"><img src="docs/assets/home.webp" width="31%" alt="Home with daily distance and group position"></a>
 <a href="docs/assets/insights-full.webp"><img src="docs/assets/insights.webp" width="31%" alt="Insights with daily bars and top apps"></a>
 <a href="docs/assets/board-full.webp"><img src="docs/assets/board.webp" width="31%" alt="Leaderboard ordered by distance"></a>
 
-Home, Insights and the group leaderboard, from left to right. Select a screen to enlarge it. These are genuine Compose screens rendered on an Android emulator with synthetic data and networking disabled.
+From left to right, check today’s distance, see which apps contributed most and compare group rankings. These emulator screens use synthetic data.
 
 <details>
-<summary>Weekly recap</summary>
+<summary>Share a weekly recap</summary>
+
+Review your week before sharing the summary with friends.
 
 <a href="docs/assets/recap-full.webp"><img src="docs/assets/recap.webp" width="31%" alt="Weekly recap and sharing action"></a>
 
 </details>
 
 <details>
-<summary>Onboarding and privacy</summary>
+<summary>Sign in and review tracking permissions</summary>
+
+Choose your account and read what the accessibility service can observe before enabling it.
 
 <a href="docs/assets/signin-full.webp"><img src="docs/assets/signin.webp" width="31%" alt="Google sign-in screen"></a>
 <a href="docs/assets/privacy-full.webp"><img src="docs/assets/privacy.webp" width="31%" alt="Privacy and accessibility disclosure"></a>
@@ -43,23 +41,21 @@ Twenty minutes reading an article and twenty minutes flicking through a feed loo
 
 Scrolla uses Android accessibility events and display density to estimate that distance. It adds up movement on your phone so you can compare days, see which apps contributed most and share a daily total with friends.
 
-## Key Features
+## Key features
 
-| Feature | What you can do |
+| Feature | Description |
 | --- | --- |
-| Daily dashboard | Compare today with yesterday and see your group standing. |
-| Insights | Explore seven days of movement, the busiest hour and the apps that contributed most. |
-| Group challenges | Create a group, invite friends with a code and switch between boards. |
-| Hall of Fame | Look up the lowest qualifying distance from a completed day. |
-| Widgets | Check your progress from the Android home screen. |
-| Recap and export | Share a weekly summary or export daily totals and today’s top apps as CSV. |
-| Tracking health | Check for gaps before treating a quiet day as a personal best. |
+| Dashboard | Compare today’s distance with yesterday’s and see your group rank. |
+| Insights | Find your busiest hour and most active apps across seven days of scrolling. |
+| Challenges | Create a group, invite friends by code and switch between leaderboards. |
+| Hall of Fame | Find the lowest qualifying distance from a completed day. |
+| Widgets | Track progress on the Android home screen. |
+| Sharing | Share a weekly recap or export daily totals and today’s top apps as CSV. |
+| Tracking health | Spot gaps in tracking before counting a quiet day as a personal best. |
 
 ## Measurement
 
-[![Four steps from two vertical positions to an estimated 7.62 centimetres](docs/assets/measurement-animated.svg)](docs/assets/measurement.svg)
-
-[Open the static measurement illustration](docs/assets/measurement.svg)
+<p align="center"><a href="docs/assets/measurement.svg"><img src="docs/assets/measurement-animated.svg" width="90%" alt="Four steps from two vertical positions to an estimated 7.62 centimetres"></a></p>
 
 Android sends a scroll event when a participating view moves. Where the app supplies a nonzero vertical position, Scrolla remembers the position for that package and view class. The first sample establishes a baseline. Later samples contribute the magnitude of the change, so reading back up the page also counts.
 
@@ -76,28 +72,26 @@ A list can jump from a large offset to a small one when it replaces visible item
 
 ## Architecture
 
-[![Scroll events flow into Room. Sync exchanges daily aggregates with Firestore. Screens and widgets read local and group data.](docs/assets/architecture.svg)](docs/assets/architecture.svg)
+<p align="center"><a href="docs/assets/architecture.svg"><img src="docs/assets/architecture.svg" width="83%" alt="Scroll events flow into Room. Sync exchanges daily aggregates with Firestore. Screens and widgets read local and group data."></a></p>
 
 The service groups accepted movement by day, package and hour. A count threshold and a timer limit the time spent waiting for the next write. Room commits a batch and its daily totals together. Screens can read local history while the network is unavailable. Foreground and scheduled work share a sync engine to avoid overlapping uploads.
 
 ### Engineering decisions
 
-**A quiet phone can mean two things.** Someone may have scrolled very little, or Android may have stopped the service. The development client checks tracking health before submitting a score. It filters out nonpositive distances and reports outside a two-hour freshness window. Equal distances share rank, so two people tied for first are followed by third place. Today’s results remain provisional. A recent upload cannot prove a full day of observation.
+**A quiet phone can mean two things.** Someone may have scrolled very little, or Android may have stopped the service. Scrolla checks tracking health before submitting a score. It filters out nonpositive distances and reports outside a two-hour freshness window. Equal distances share rank, so two people tied for first are followed by third place. Today’s results remain provisional. A recent upload cannot prove a full day of observation.
 
-**Restoring daily totals.** A backup restores distance without the original app and hour breakdown. If a restored day starts at 100 cm and the next batch adds 2 cm, the total reaches 102 cm. A regression test covers this case. To qualify for a record, a day also needs local activity spread across enough hours and a late update. The [engineering notes](docs/ENGINEERING.md) explain these checks.
+**Restoring daily totals.** A backup restores distance without the original app and hour breakdown. If a restored day starts at 100 cm and the next batch adds 2 cm, the total reaches 102 cm. A regression test covers this case. To qualify for a record, a day also needs local activity spread across enough hours and a late update.
 
-## Technology Stack
+## Technology stack
 
-| Responsibility | Technology |
-| --- | --- |
-| Android client | Kotlin, Compose Material 3, ViewModels, StateFlow |
-| Local accounting | Room, SQLite, coroutines |
-| Background work | AccessibilityService, WorkManager, RemoteViews |
-| Accounts and cloud | Google sign-in, Firebase Authentication, Firestore, Crashlytics |
+- **Android client** — Kotlin, Compose Material 3, ViewModels, StateFlow
+- **Local accounting** — Room, SQLite, coroutines
+- **Background work** — AccessibilityService, WorkManager, RemoteViews
+- **Accounts and cloud** — Google sign-in, Firebase Authentication, Firestore, Crashlytics
 
 ## Setup
 
-Install JDK 21, Android SDK platform 35 and build tools 35.0.0. Set Android SDK and Java environment paths. From a checkout containing this guide, use Python 3 and the Gradle wrapper.
+Install JDK 21, Android SDK platform 35 and build tools 35.0.0. Set Android SDK and Java environment paths. Use Python 3 and the Gradle wrapper from the repository root.
 
 ```sh
 python3 tools/debug-config.py
@@ -107,53 +101,41 @@ bash gradlew --no-configuration-cache --continue :app:testDebugUnitTest :app:lin
 
 On Windows use `python` and `.\gradlew.bat`. The [configuration generator](tools/debug-config.py) creates a non-production Firebase configuration with dummy values for debug builds and local tests. Google sign-in and live synchronization require a separately configured development project.
 
-## Distribution
+## Installing an APK
 
-For an existing build, read the [installation guide](https://rohit7606.github.io/scrolla-releases/) and select a version from [APK releases](https://github.com/Rohit7606/scrolla-releases/releases). Version 1.0.227 uses `scrolla.apk`. Check the source and publisher before installing. Respect Android’s security warnings. Review the disclosure before enabling Scrolla in Accessibility settings. You can turn access off there later.
+The [1.0.227 source tag](https://github.com/Rohit7606/Scrolla/tree/v1.0.227) predates changes to account separation, group permissions, rankings and restored totals. Check the [release notes](https://github.com/Rohit7606/scrolla-releases/releases) for the build you install.
+
+Verify the publisher and respect Android’s security warnings. Read the disclosure before enabling Scrolla in Accessibility settings. You can turn access off there at any time.
 
 ## Verification
 
-Local debug checks on 22 December 2026 used non-production test settings. The first results column covers a build from the [1.0.227 source tag](https://github.com/Rohit7606/Scrolla/tree/v1.0.227). The published APK was not tested here.
+On 22 December 2026, the debug build passed 236 JVM tests across 30 suites with non-production settings. Lint reported 92 warnings and no errors. The tests cover transaction rollback and restored totals. A separate Firestore emulator check exercised group access and cleanup.
 
-| Check | 1.0.227 source | Development |
-| --- | ---: | ---: |
-| Debug assembly | Passed | **Passed** |
-| JVM tests passed | 222/222 | **236/236** |
-| Test suites | 28 | **30** |
-| Lint errors | 4 | **0** |
-| Lint warnings | 91 | 92 |
-
-The local suite includes Robolectric checks for transaction rollback and restored totals. A separate Firestore emulator test exercised group access and cleanup with synthetic accounts. The [Android workflow](.github/workflows/android.yml) defines debug checks for pull requests and pushes to main. Hosted CI, device behavior and production configuration remain [unverified](docs/VERIFICATION.md#before-release).
+These checks cover source builds. An APK still needs [device and production checks](docs/VERIFICATION.md#before-release).
 
 ## Privacy
 
-Scrolla processes scroll metadata with window retrieval disabled. Package and hour details stay in the app database unless you export or share them. Firebase handles identity, daily backup, group names and scores, tracking status and account-linked diagnostics. Treat invite codes and exported files as private. Older releases have different backup and account-switching behavior. See [data handling](docs/PRIVACY.md) before sharing a device.
+Scrolla processes scroll metadata with window retrieval disabled. Package and hour details stay in the app database unless you export or share them. Firebase handles identity, daily backup, group names and scores, tracking status and account-linked diagnostics. Treat invite codes and exported files as private.
 
-## Known Limitations
+## Known limitations
 
 - **Measurement.** Apps report movement differently, and display density can be inaccurate. Similar views can share a baseline, and the reset filter can discard a real upward fling. Accuracy has not been calibrated.
 - **Background tracking.** Android battery restrictions can interrupt collection and leave a day incomplete.
 - **Multiple devices.** Concurrent updates from different phones can disagree. Use one active device per account.
 - **Persistence.** If Android stops the process before Room commits a batch, the unsaved movement can be lost.
 
-## Sustainability & Social Impact
-
-<img src="docs/assets/wellbeing.svg" alt="Digital wellbeing" width="48" align="left">
-
-Scrolla supports reflection on digital habits, a theme related to [SDG 3, Good Health and Well-Being](https://sdgs.un.org/goals/goal3). Scroll distance describes a usage pattern. No health outcomes have been measured.
-
 ## Documentation
 
-- [Engineering notes](docs/ENGINEERING.md) cover event handling, the sync sequence, group membership and recovery.
-- [Data handling](docs/PRIVACY.md) explains retention, account separation, diagnostics and deletion.
-- [Verification guide](docs/VERIFICATION.md) lists the emulator setup, local evidence and release checks.
-- [Firestore rules](firestore/firestore.rules) and [synthetic access tests](firestore/rules.test.mjs) show the proposed authorization boundaries.
+- **[Engineering notes](docs/ENGINEERING.md)** — Scroll events, group membership, sync and recovery.
+- **[Data handling](docs/PRIVACY.md)** — Account separation, retention, diagnostics and deletion.
+- **[Verification guide](docs/VERIFICATION.md)** — Emulator setup, device checks and release criteria.
+- **[Firestore rules](firestore/firestore.rules)** — Proposed permissions and [access tests](firestore/rules.test.mjs).
+
+## Sustainability & Social Impact
+
+<p><a href="https://sdgs.un.org/goals/goal3"><img src="docs/assets/wellbeing.svg" alt="Heart and pulse" width="48" height="48" align="left"></a><strong><a href="https://sdgs.un.org/goals/goal3">SDG 3 — Good Health and Well-Being</a></strong><br>
+Daily distance and app breakdowns help people spot changes in their scrolling habits over time.</p>
 
 ## Contributors
 
-| Contributor | Contributions |
-| --- | --- |
-| [Rohit A](https://github.com/Rohit7606) | Google sign-in, group flows, UI integration, reset handling and tests, backup, synchronization and updates |
-| [Monish](https://github.com/monish1929) | Original scroll sensor, relative fallback, batching, daily recomputation and initial cloud synchronization |
-
-Please confirm redistribution rights with the contributors before reusing code or branding.
+[Rohit A](https://github.com/Rohit7606) · [Monish](https://github.com/monish1929)
